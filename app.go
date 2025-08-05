@@ -81,7 +81,7 @@ func (a *App) SaveEnv(content string) error {
 	// Создаем команду, которая сохранит файл в WSL
 	cmdStr := fmt.Sprintf("echo \"%s\" > /home/user/serverside_youtube/.env", escaped)
 
-	cmd := exec.Command("wsl", "bash", "-c", cmdStr)
+	cmd := exec.Command("wsl", "-u", "root", "bash", "-c", cmdStr)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("ошибка при сохранении .env: %v\n%s", err, string(out))
@@ -102,6 +102,10 @@ func (a *App) MigrateData() error {
 	return systeminfo.MigrateD()
 }
 
-func (a *App) SetupPowershell() error {
-	return systeminfo.SetupShell()
+func (a *App) SetupPowershell(content systeminfo.SystemInfo) error {
+	return systeminfo.SetupShell(&content)
+}
+
+func (a *App) SettingUpWsl() error {
+	return systeminfo.SettingUpWsl()
 }

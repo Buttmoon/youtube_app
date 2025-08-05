@@ -42,8 +42,12 @@ export function SaveEnv(arg1) {
   return window['go']['main']['App']['SaveEnv'](arg1);
 }
 
-export function SetupPowershell() {
-  return window['go']['main']['App']['SetupPowershell']();
+export function SettingUpWsl() {
+  return window['go']['main']['App']['SettingUpWsl']();
+}
+
+export function SetupPowershell(arg1) {
+  return window['go']['main']['App']['SetupPowershell'](arg1);
 }
 
 export function StartDB() {

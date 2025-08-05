@@ -22,7 +22,9 @@ export function RestartService():Promise<void>;
 
 export function SaveEnv(arg1:string):Promise<void>;
 
-export function SetupPowershell():Promise<void>;
+export function SettingUpWsl():Promise<void>;
+
+export function SetupPowershell(arg1:systeminfo.SystemInfo):Promise<void>;
 
 export function StartDB():Promise<void>;
 

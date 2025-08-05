@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/shirou/gopsutil/v3/cpu"
 	"github.com/shirou/gopsutil/v3/mem"
@@ -24,10 +25,22 @@ type SystemInfo struct {
 	IsBackUp     bool    `json:"isBackUp"`
 }
 
+func runSilentCommand(name string, args ...string) ([]byte, error) {
+	cmd := exec.Command(name, args...)
+	//log.Printf("Start executing: command: %s: %s\n", name, strings.Join(args, " "))
+	if runtime.GOOS == "windows" {
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	}
+	out, err := cmd.CombinedOutput()
+	//log.Printf("Output: %s", string(out))
+	//log.Printf("Error: cmd.Run() failed with %s\n", err)
+	return out, err
+}
+
 func GetOSVersion() string {
 	switch runtime.GOOS {
 	case "windows":
-		out, err := exec.Command("cmd", "/C", "ver").Output()
+		out, err := runSilentCommand("cmd", "/C", "ver")
 		if err == nil {
 			return strings.TrimSpace(string(out))
 		}
@@ -41,34 +54,36 @@ func GetOSVersion() string {
 			}
 		}
 	case "darwin":
-		out, err := exec.Command("sw_vers").Output()
+		out, err := runSilentCommand("sw_vers")
 		if err == nil {
 			return strings.TrimSpace(string(out))
 		}
 	}
-	return runtime.GOOS // fallback
+	return runtime.GOOS
 }
 
 func GetSystemInfo() (*SystemInfo, error) {
 	info := &SystemInfo{OS: GetOSVersion()}
 
+	// CPU
 	if p, err := cpu.Percent(0, false); err == nil && len(p) > 0 {
 		info.CPUUsage = p[0]
 	}
+
+	// RAM
 	if m, err := mem.VirtualMemory(); err == nil {
 		info.MemoryUsage = m.UsedPercent
 	}
 
-	usage, err := disk.Usage(`C:\`)
-	if err == nil {
-		// Свободно в гигабайтах
+	// Диск
+	if usage, err := disk.Usage(`C:\`); err == nil {
 		info.DiskFreeGB = float64(usage.Free) / (1024 * 1024 * 1024)
 	}
 
+	// WSL + IP
 	if _, err := exec.LookPath("wsl"); err == nil {
 		info.WSLInstalled = true
-		cmd := exec.Command("wsl", "hostname", "-I")
-		out, err := cmd.Output()
+		out, err := runSilentCommand("wsl", "hostname", "-I")
 		if err == nil {
 			ip := strings.Fields(string(out))
 			if len(ip) > 0 {
@@ -77,238 +92,201 @@ func GetSystemInfo() (*SystemInfo, error) {
 		}
 	}
 
+	// Docker в WSL
 	info.DockerExist = false
-	cmd := exec.Command("wsl", "-e", "which", "docker")
-	out, err := cmd.Output()
-	if err == nil {
-		if strings.Contains(string(out), "usr/bin/docker") {
-			info.DockerExist = true
-		}
-	}
-	info.IsBDUp = false
-	cmd = exec.Command("wsl", "bash", "-c", "docker ps | grep YouTube")
-	out, err = cmd.Output()
-	if err == nil {
-		status := strings.TrimSpace(string(out))
-		if strings.Contains(status, "Up") {
-			info.IsBDUp = true
-		}
+	out, err := runSilentCommand("wsl", "-u", "root", "-e", "which", "docker")
+	if err == nil && strings.Contains(string(out), "docker") {
+		info.DockerExist = true
 	}
 
-	info.IsBackUp = false
-	cmd = exec.Command("wsl", "-e", "bash", "-c", "docker ps | grep yss-backend")
-	out, err = cmd.Output()
-	if err == nil {
-		status := strings.TrimSpace(string(out))
-		if strings.Contains(status, "Up") {
-			info.IsBackUp = true
-		}
+	// Статус БД
+	info.IsBDUp = false
+	out, err = runSilentCommand("wsl", "-u", "root", "bash", "-c", "docker ps | grep YouTube")
+	if err == nil && strings.Contains(string(out), "Up") {
+		info.IsBDUp = true
 	}
+
+	// Статус backend
+	info.IsBackUp = false
+	out, err = runSilentCommand("wsl", "-u", "root", "bash", "-c", "docker ps | grep yss-backend")
+	if err == nil && strings.Contains(string(out), "Up") {
+		info.IsBackUp = true
+	}
+
 	return info, nil
 }
 
 func InstallDocker() error {
 	if runtime.GOOS == "windows" {
-		psScript := `
-$ProgressPreference = 'SilentlyContinue'
-Invoke-WebRequest -UseBasicParsing "https://desktop.docker.com/win/main/amd64/Docker Desktop Installer.exe" -OutFile "$env:TEMP\DockerInstaller.exe"
-Start-Process "$env:TEMP\DockerInstaller.exe" -ArgumentList "/quiet" -Wait
-`
-		cmd := exec.Command("powershell", "-Command", psScript)
-		return cmd.Run()
+		script := `$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -UseBasicParsing \"https://desktop.docker.com/win/main/amd64/Docker Desktop Installer.exe\" -OutFile \"$env:TEMP\\DockerInstaller.exe\"; Start-Process \"$env:TEMP\\DockerInstaller.exe\" -ArgumentList \"/quiet\" -Wait`
+		_, err := runSilentCommand("powershell", "-Command", script)
+		return err
 	} else {
-		cmd := exec.Command("sh", "-c", "curl -fsSL https://get.docker.com -o get-docker.sh && sh get-docker.sh")
-		return cmd.Run()
+		_, err := runSilentCommand("sh", "-c", "curl -fsSL https://get.docker.com -o get-docker.sh && sh get-docker.sh")
+		return err
 	}
 }
 
 func GetServiceLog() (string, error) {
-	cmd := exec.Command("wsl", "bash", "-c", "docker logs yss-backend")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("ошибка получения лога: %w\n%s", err, string(out))
-	}
-	return string(out), nil
+	out, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", "docker logs yss-backend")
+	return string(out), err
 }
 
 func StartDB() error {
-	cmd := exec.Command("wsl", "bash", "-c", "docker start YouTube")
-	_, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("Ошибка при запуске команды: %v\n", err)
-	}
-	return nil
+	_, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", "docker start YouTube")
+	return err
 }
 
 func StopDB() error {
-	cmd := exec.Command("wsl", "bash", "-c", "docker stop YouTube")
-	_, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("Ошибка при запуске команды: %v\n", err)
-	}
-	return nil
+	_, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", "docker stop YouTube")
+	return err
 }
 
 func RestartDB() error {
-	cmd := exec.Command("wsl", "bash", "-c", "docker restart YouTube")
-	_, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("Ошибка при запуске команды: %v\n", err)
-	}
-	return nil
+	_, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", "docker restart YouTube")
+	return err
 }
 
 func StartService() error {
-	cmd := exec.Command("wsl", "bash", "-c", "docker start yss-backend")
-	_, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("Ошибка при запуске команды: %v\n", err)
-	}
-	return nil
+	_, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", "docker start yss-backend")
+	return err
 }
 
 func StopService() error {
-	cmd := exec.Command("wsl", "bash", "-c", "docker stop yss-backend")
-	_, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("Ошибка при запуске команды: %v\n", err)
-	}
-	return nil
+	_, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", "docker stop yss-backend")
+	return err
 }
 
 func RestartService() error {
-	cmd := exec.Command("wsl", "bash", "-c", "docker restart yss-backend")
-	_, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("Ошибка при запуске команды: %v\n", err)
-	}
-	return nil
+	_, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", "docker restart yss-backend")
+	return err
 }
 
 func UpdateService() error {
-	testToken := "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"
-	url := "github.com/Buttmoon/serverside_youtube.git"
-	fullUrl := "https://" + testToken + "@" + url
-
+	token := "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"
+	repo := "github.com/Buttmoon/serverside_youtube.git"
+	url := fmt.Sprintf("https://%s@%s", token, repo)
 	dir := "/home/user/serverside_youtube"
-	checkCmd := exec.Command("wsl", "bash", "-c", fmt.Sprintf("test -d %s && echo exists", dir))
-	out, err := checkCmd.Output()
+
+	out, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("test -d %s && echo exists", dir))
 	if err != nil || !strings.Contains(string(out), "exists") {
-		gitRepo := fmt.Sprintf("git clone %s /home/user/serverside_youtube", fullUrl)
-		cloneCmd := exec.Command("wsl", "bash", "-c", gitRepo)
-		if err := cloneCmd.Run(); err != nil {
+		_, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("git clone %s %s", url, dir))
+		if err != nil {
 			return fmt.Errorf("ошибка при git clone: %w", err)
 		}
-		print("Tama")
-
-		editCmd := exec.Command("wsl", "bash", "-c", "cat /home/user/serverside_youtube/.env.example")
-		content, err := editCmd.Output()
+		content, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("cat %s/.env.example", dir))
 		if err != nil {
 			return fmt.Errorf("ошибка при чтении .env.example: %w", err)
 		}
-
 		return fmt.Errorf("__OPEN_MODAL__:%s", content)
 	} else {
-
-		pullCmd := exec.Command("wsl", "bash", "-c", "cd /home/user/serverside_youtube && git pull")
-		if err := pullCmd.Run(); err != nil {
+		_, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("cd %s && git pull", dir))
+		if err != nil {
 			return fmt.Errorf("ошибка при git pull: %w", err)
 		}
 	}
-
 	return nil
 }
 
 func ReadEnv() (string, error) {
-	cmd := exec.Command("wsl", "--exec", "bash", "-c", "cat /home/user/serverside_youtube/.env")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("не удалось прочитать .env: %w", err)
-	}
-	return string(out), nil
+	out, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", "cat /home/user/serverside_youtube/.env")
+	return string(out), err
 }
 
 func InstallService() error {
 	password := "Xz54%y9J5zkNcnE@XPy5ly"
-	bashCommand := fmt.Sprintf(
-		`docker run \
---name YouTube \
--p 5432:5432 \
--e POSTGRES_USER=youtube_user \
--e POSTGRES_PASSWORD='%s' \
--e POSTGRES_DB=youtube_db \
--d postgres:15.1`, password)
-
-	cmd := exec.Command("wsl", "bash", "-c", bashCommand)
-	_, err := cmd.Output()
+	dbCommand := fmt.Sprintf(`docker run --name YouTube -p 5432:5432 -e POSTGRES_USER=youtube_user -e POSTGRES_PASSWORD='%s' -e POSTGRES_DB=youtube_db -d postgres:15.1`, password)
+	_, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", dbCommand)
 	if err != nil {
-		err = StartDB()
-		if err != nil {
-			return err
-		}
+		_ = StartDB()
 	}
+
 	dir := "/home/user/serverside_youtube"
-	checkCmd := exec.Command("wsl", "bash", "-c", fmt.Sprintf("test -d %s && echo exists", dir))
-	out, err := checkCmd.Output()
+	out, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("test -d %s && echo exists", dir))
 	if err != nil || !strings.Contains(string(out), "exists") {
 		return fmt.Errorf("Сервис не загружен: %w", err)
 	}
-	chmodCmd := exec.Command("wsl", "bash", "-c", fmt.Sprintf("chmod +x %s/start.sh", dir))
-	_, err = chmodCmd.Output()
+
+	_, err = runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("cd %s && chmod +x start.sh && ./start.sh", dir))
 	if err != nil {
 		return err
 	}
-	command := fmt.Sprintf("source %s/start.sh", dir)
-	startCmd := exec.Command("wsl", "bash", "-c", command)
-	_, _ = startCmd.Output()
-	return nil
+
+	_, err = runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("source %s/start.sh", dir))
+	return err
 }
 
 func MigrateD() error {
-	migrateCommand := `docker exec yss-backend bash -c "python manage.py migrate"`
-
-	cmd := exec.Command("wsl", "bash", "-c", migrateCommand)
-
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("ошибка миграции: %v\n%s", err, output)
-	}
-
-	return nil
+	_, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", `docker exec yss-backend bash -c \"python manage.py migrate\"`)
+	return err
 }
 
 func runPowerShellAdminCommand(command string) error {
-	cmd := exec.Command("powershell",
-		"-Command",
-		fmt.Sprintf(`Start-Process powershell -Verb RunAs -ArgumentList '-NoExit','-Command','%s'`, command))
-
-	return cmd.Run()
+	cmd := exec.Command("powershell", "-Command", command)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("PowerShell command failed: %w, output: %s", err, string(output))
+	}
+	return nil
 }
 
-func SetupShell() error {
-	ipBytes, err := exec.Command("wsl", "bash", "-c", "hostname -I | awk '{print $1}'").Output()
+func SetupShell(info *SystemInfo) error {
+	openForWSLCMD := "netsh interface portproxy add v4tov4 listenport=8000 listenaddress=127.0.0.1 connectport=8000 connectaddress=" + info.WSLIP
+	if err := runPowerShellAdminCommand(openForWSLCMD); err != nil {
+		return fmt.Errorf("ошибка выполнения команды 1: %w", err)
+	}
+	openPowerShellPortsCMD := "netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8000 connectaddress=127.0.0.1 connectport=8000"
+	if err := runPowerShellAdminCommand(openPowerShellPortsCMD); err != nil {
+		return fmt.Errorf("ошибка выполнения команды 2: %w", err)
+	}
+	allowHTTPCMD := `New-NetFirewallRule -DisplayName 'Allow Port 8000' -Direction Inbound -LocalPort 8000 -Protocol TCP -Action Allow`
+	if err := runPowerShellAdminCommand(allowHTTPCMD); err != nil {
+		return fmt.Errorf("ошибка выполнения команды 3: %w", err)
+	}
+	return nil
+}
+
+func SettingUpWsl() error {
+	cmd := exec.Command("powershell", "-Command",
+		`Start-Process "wsl.exe" -Verb RunAs -ArgumentList '--install',  -Wait`)
+
+	err := cmd.Run()
 	if err != nil {
-		panic(fmt.Errorf("ошибка при получении IP из WSL: %w", err))
-	}
-	ip := strings.TrimSpace(string(ipBytes))
-	fmt.Println("IP из WSL:", ip)
-
-	cmd1 := `netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8000 connectaddress=127.0.0.1 connectport=8000 protocol=tcp`
-	fmt.Println("Выполняем:", cmd1)
-	if err := runPowerShellAdminCommand(cmd1); err != nil {
-		panic(fmt.Errorf("ошибка выполнения команды 1: %w", err))
+		return fmt.Errorf("Error in setting up WSL: %w", err)
 	}
 
-	cmd2 := `New-NetFirewallRule -DisplayName "Allow Port 8000" -Direction Inbound -LocalPort 8000 -Protocol TCP -Action Allow`
-	fmt.Println("Выполняем:", cmd2)
-	if err := runPowerShellAdminCommand(cmd2); err != nil {
-		panic(fmt.Errorf("ошибка выполнения команды 2: %w", err))
+	out, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", "for pkg in docker.io docker-doc docker-compose docker-compose-v2 podman-docker containerd runc; do sudo apt-get remove $pkg; done")
+	if err != nil {
+		return fmt.Errorf("Error in setting up WSL: %w", string(out))
+	}
+	out, err = runSilentCommand("wsl", "-u", "root", "bash", "-c", `
+		sudo apt-get update -y; 
+		sudo apt-get install ca-certificates curl -y; 
+		sudo install -m 0755 -d /etc/apt/keyrings; 
+		sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc; 
+		sudo chmod a+r /etc/apt/keyrings/docker.asc`)
+	if err != nil {
+		return fmt.Errorf("Error in setting up WSL: %w", string(out))
+	}
+	out, err = runSilentCommand("wsl", "-u", "root", "bash", "-c", `echo \
+	  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu \
+	  $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" | \
+	  sudo tee /etc/apt/sources.list.d/docker.list > /dev/null`)
+	if err != nil {
+		return fmt.Errorf("Error in setting up WSL: %w", string(out))
+	}
+	out, err = runSilentCommand("wsl", "-u", "root", "bash", "-c", "sudo apt-get update -y")
+	if err != nil {
+		return fmt.Errorf("Error in setting up WSL: %w", string(out))
+	}
+	out, err = runSilentCommand("wsl", "-u", "root", "bash", "-c", "sudo apt-get install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin -y")
+	if err != nil {
+		return fmt.Errorf("Error in setting up WSL: %w", string(out))
 	}
 
-	cmd3 := fmt.Sprintf(`netsh interface portproxy add v4tov4 listenport=8000 listenaddress=127.0.0.1 connectport=8000 connectaddress=%s protocol=tcp`, ip)
-	fmt.Println("Выполняем:", cmd3)
-	if err := runPowerShellAdminCommand(cmd3); err != nil {
-		panic(fmt.Errorf("ошибка выполнения команды 3: %w", err))
+	out, err = runSilentCommand("wsl", "--shutdown")
+	if err != nil {
+		return fmt.Errorf("Error in setting up WSL: %w", string(out))
 	}
 	return nil
 }

@@ -1,5 +1,5 @@
 import '../App.css';
-import {ContainerSystemInfoProps} from '../types'
+import { ContainerSystemInfoProps } from '../types'
 
 function ContainerSystemInfo({ info }: ContainerSystemInfoProps) {
     return (
@@ -20,13 +20,19 @@ function ContainerSystemInfo({ info }: ContainerSystemInfoProps) {
                     <p className="info-value">{info.diskFreeGB.toFixed(2)} ГБ</p>
 
                     <p className="info-label">WSL:</p>
-                    <p className="info-value">
-                        {info.wslInstalled ? `${info.wslIp}` : 'Не установлен'}
+                    <p
+                        className={`info-value ${!info.wslInstalled ? "not-installed" : ""
+                            }`}
+                    >
+                        {info.wslInstalled ? info.wslIp : "Не установлен"}
                     </p>
 
                     <p className="info-label">WSL Docker:</p>
-                    <p className="info-value">
-                        {info.wslInstalled && info.dockerExist ? 'Установлен' : 'Не установлен'}
+                    <p
+                        className={`info-value ${!(info.wslInstalled && info.dockerExist) ? "not-installed" : ""
+                            }`}
+                    >
+                        {info.wslInstalled && info.dockerExist ? "Установлен" : "Не установлен"}
                     </p>
                 </div>
             ) : (

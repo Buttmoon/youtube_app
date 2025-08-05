@@ -7,6 +7,7 @@ import ContainerServiceInfo from './components/ContainerServiceInfo';
 import ContainerControl from './components/ContainerControl';
 import ContainerLog from './components/ContainerLog';
 import ContainerServiceUpdate from './components/ContainerServiceUpdate';
+import ContainerInfo from './components/ContainerInfo';
 
 function App() {
     const [info, setInfo] = useState<SystemInfo | null>(null);
@@ -50,7 +51,16 @@ function App() {
                     info ? (
                         <>
                             <ContainerLog />
-                            <ContainerServiceUpdate />
+                            <ContainerServiceUpdate info={info} />
+                        </>
+                    ): (<></>)
+                }
+            </div>
+            <div className="container">
+                {
+                    info ? (
+                        <>
+                            <ContainerInfo info={info} />
                         </>
                     ): (<></>)
                 }
