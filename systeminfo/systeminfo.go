@@ -3,9 +3,13 @@ package systeminfo
 import (
 	"fmt"
 	"github.com/shirou/gopsutil/v3/disk"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -24,6 +28,13 @@ type SystemInfo struct {
 	IsBDUp       bool    `json:"isBDUp"`
 	IsBackUp     bool    `json:"isBackUp"`
 }
+
+const (
+	url      = "https://yout.daark.net/download/scripts/"
+	username = "user"
+	password = "ASDzxc!2345ASDzxc"
+	saveDir  = "/mnt/c/bas"
+)
 
 func runSilentCommand(name string, args ...string) ([]byte, error) {
 	cmd := exec.Command(name, args...)
@@ -289,4 +300,189 @@ func SettingUpWsl() error {
 		return fmt.Errorf("Error in setting up WSL: %w", string(out))
 	}
 	return nil
+}
+
+func KillBAS() error {
+	processName := "BrowserAutomationStudio.e"
+	out, err := exec.Command("tasklist").Output()
+	if err != nil {
+		return fmt.Errorf("Error in KillBAS: %w", string(out))
+	}
+
+	lines := strings.Split(string(out), "\n")
+	for _, line := range lines {
+		if strings.Contains(line, processName) {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				pid := fields[1]
+				cmd := exec.Command("taskkill", "/PID", pid, "/F")
+				if err := cmd.Run(); err != nil {
+					return fmt.Errorf("Ошибка при завершении процесса:", err)
+				} else {
+					return fmt.Errorf("Процесс %s с PID %s успешно завершён\n", processName, pid)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func extractVersion(filename string) string {
+	if filename == "" {
+		return "0.0.0"
+	}
+	re := regexp.MustCompile(`new_start_(\d+\.\d+\.\d+)\.xml`)
+	match := re.FindStringSubmatch(filename)
+	if len(match) > 1 {
+		return match[1]
+	}
+	return ""
+}
+
+func getMaxVersionedFile(dir string) (string, error) {
+	out, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("ls %s | grep .xml", dir))
+	if err != nil {
+		return "", nil
+	}
+
+	files := strings.Fields(string(out))
+	if len(files) == 0 {
+		return "", nil
+	}
+
+	type fileVersion struct {
+		filename string
+		major    int
+		minor    int
+		patch    int
+	}
+
+	re := regexp.MustCompile(`new_start_(\d+)\.(\d+)\.(\d+)\.xml`)
+	var versions []fileVersion
+
+	for _, file := range files {
+		matches := re.FindStringSubmatch(file)
+		if len(matches) == 4 {
+			var fv fileVersion
+			fv.filename = file
+			fmt.Sscanf(matches[1], "%d", &fv.major)
+			fmt.Sscanf(matches[2], "%d", &fv.minor)
+			fmt.Sscanf(matches[3], "%d", &fv.patch)
+			versions = append(versions, fv)
+		}
+	}
+
+	if len(versions) == 0 {
+		return "", fmt.Errorf("не удалось распарсить версии")
+	}
+
+	// Сортировка по версии
+	sort.Slice(versions, func(i, j int) bool {
+		if versions[i].major != versions[j].major {
+			return versions[i].major > versions[j].major
+		}
+		if versions[i].minor != versions[j].minor {
+			return versions[i].minor > versions[j].minor
+		}
+		return versions[i].patch > versions[j].patch
+	})
+
+	return versions[0].filename, nil
+}
+
+func getLatestRemoteXML() (string, string, error) {
+	client := &http.Client{}
+	req, _ := http.NewRequest("GET", url, nil)
+	req.SetBasicAuth(username, password)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	re := regexp.MustCompile(`href="(new_start_(\d+\.\d+\.\d+)\.xml)"`)
+	matches := re.FindAllStringSubmatch(string(body), -1)
+
+	if len(matches) == 0 {
+		return "", "", fmt.Errorf("файлы не найдены")
+	}
+
+	versions := make([]string, 0, len(matches))
+	fileMap := map[string]string{}
+	for _, match := range matches {
+		filename := match[1]
+		version := match[2]
+		versions = append(versions, version)
+		fileMap[version] = filename
+	}
+
+	sort.Slice(versions, func(i, j int) bool {
+		return compareVersions(versions[i], versions[j]) > 0
+	})
+
+	newestVersion := versions[0]
+	return fileMap[newestVersion], newestVersion, nil
+}
+
+func compareVersions(a, b string) int {
+	pa := strings.Split(a, ".")
+	pb := strings.Split(b, ".")
+
+	for i := 0; i < len(pa) && i < len(pb); i++ {
+		if pa[i] > pb[i] {
+			return 1
+		} else if pa[i] < pb[i] {
+			return -1
+		}
+	}
+	if len(pa) > len(pb) {
+		return 1
+	} else if len(pa) < len(pb) {
+		return -1
+	}
+	return 0
+}
+
+func downloadViaWSL(filename string) {
+	fullURL := url + filename
+	cmd := exec.Command("wsl", "-u", "root", "bash", "-c",
+		fmt.Sprintf("cd %s && wget --user='%s' --password='%s' '%s'", saveDir, username, password, fullURL))
+
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		fmt.Println("Ошибка загрузки:", err)
+		fmt.Println("stdout:", string(out))
+		return
+	}
+	fmt.Println("Загружено:", filename)
+}
+
+func CheckForUpdate() error {
+	// list wsl curl --user user:'ASDzxc!2345ASDzxc' https://yout.daark.net/download/scripts/
+	// download  wsl -u root wget --user=USERNAME --password=PASSWORD http://example.com/files/protected.zip
+	dir := "/mnt/c/bas"
+	out, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("test -d %s && echo exists", dir))
+	if err != nil || !strings.Contains(string(out), "exists") {
+		_, err = runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("mkdir %s", dir))
+		if err != nil {
+			return fmt.Errorf("Непредвиденная ошибка: %s", string(out))
+		}
+	}
+	currentVersion, err := getMaxVersionedFile(dir)
+
+	if currentVersion != "" && err == nil || (currentVersion == "" && err == nil) {
+		localVer := extractVersion(currentVersion)
+		remoteFile, remoteVer, _ := getLatestRemoteXML()
+		if compareVersions(remoteVer, localVer) > 0 {
+			downloadViaWSL(remoteFile)
+			_ = KillBAS()
+			return fmt.Errorf("Новая версия скрипта: %s была загружена в C:/bas", remoteFile)
+		}
+	} else {
+		return fmt.Errorf("Непредвиденная ошибка: %s", err)
+	}
+
+	return err
 }

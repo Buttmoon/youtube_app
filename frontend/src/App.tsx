@@ -8,6 +8,7 @@ import ContainerControl from './components/ContainerControl';
 import ContainerLog from './components/ContainerLog';
 import ContainerServiceUpdate from './components/ContainerServiceUpdate';
 import ContainerInfo from './components/ContainerInfo';
+import ContainerControlProcces from './components/ContainerControlProcces';
 
 function App() {
     const [info, setInfo] = useState<SystemInfo | null>(null);
@@ -52,6 +53,8 @@ function App() {
                         <>
                             <ContainerLog />
                             <ContainerServiceUpdate info={info} />
+                            <ContainerControlProcces />
+
                         </>
                     ): (<></>)
                 }
@@ -60,7 +63,7 @@ function App() {
                 {
                     info ? (
                         <>
-                            <ContainerInfo info={info} />
+                            <ContainerInfo />
                         </>
                     ): (<></>)
                 }

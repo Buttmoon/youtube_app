@@ -1,8 +1,7 @@
 import "../App.css"
-import {ContainerSystemInfoProps} from '../types'
 
 
-function ContainerInfo ({ info }: ContainerSystemInfoProps) {
+function ContainerInfo () {
     return (
         <div className="info-b">
             <div className="info-b-header">Ручные действия</div>

@@ -109,3 +109,7 @@ func (a *App) SetupPowershell(content systeminfo.SystemInfo) error {
 func (a *App) SettingUpWsl() error {
 	return systeminfo.SettingUpWsl()
 }
+
+func (a *App) CheckForUpdate() error {
+	return systeminfo.CheckForUpdate()
+}
