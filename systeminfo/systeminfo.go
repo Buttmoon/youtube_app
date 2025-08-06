@@ -460,8 +460,6 @@ func downloadViaWSL(filename string) {
 }
 
 func CheckForUpdate() error {
-	// list wsl curl --user user:'ASDzxc!2345ASDzxc' https://yout.daark.net/download/scripts/
-	// download  wsl -u root wget --user=USERNAME --password=PASSWORD http://example.com/files/protected.zip
 	dir := "/mnt/c/bas"
 	out, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("test -d %s && echo exists", dir))
 	if err != nil || !strings.Contains(string(out), "exists") {
