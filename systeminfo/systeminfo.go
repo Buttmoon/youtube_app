@@ -174,9 +174,8 @@ func RestartService() error {
 }
 
 func UpdateService() error {
-	token := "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"
 	repo := "github.com/Buttmoon/serverside_youtube.git"
-	url := fmt.Sprintf("https://%s@%s", token, repo)
+	url := "https://" + repo
 	dir := "/home/user/serverside_youtube"
 
 	out, err := runSilentCommand("wsl", "-u", "root", "bash", "-c", fmt.Sprintf("test -d %s && echo exists", dir))
